@@ -1,0 +1,468 @@
+// #########################################################################
+// Copyright 2024 by Crypto4A Technologies Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
+// Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+// NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+// USE OR OTHER DEALINGS IN THE SOFTWARE.
+// #########################################################################
+
+syntax = "proto3";
+
+package com.crypto4a.spa.proto.crypto;
+
+message Digest {
+  DigestAlgorithm mechanism = 1;
+  bytes digest_bytes = 2;
+}
+
+message EcPoint {
+  bytes x = 1;
+  bytes y = 2;
+}
+
+message EncryptionMechanism {
+  oneof type {
+    EncryptionMechanismAesCbcNoPad aes_cbc_no_pad = 1;
+    EncryptionMechanismAesCbc aes_cbc = 2;
+    EncryptionMechanismAesEcb aes_ecb = 3;
+    EncryptionMechanismAesGcm aes_gcm = 4;
+    EncryptionMechanismAesGcmWithIv aes_gcm_with_iv = 5;
+    EncryptionMechanismRsaOaep rsa_oaep = 6;
+    EncryptionMechanismRsaPkcs15 rsa_pkcs15 = 7;
+  }
+}
+
+message EncryptionMechanismAesCbcNoPad {
+  optional bytes iv = 1;
+}
+
+message EncryptionMechanismAesCbc {
+  optional bytes iv = 1;
+}
+
+message EncryptionMechanismAesEcb {}
+
+message EncryptionMechanismAesGcm {
+  optional bytes iv = 1;
+  optional bytes additional_authenticated_data = 2;
+  uint32 tag_length_in_bytes = 3;
+}
+
+message EncryptionMechanismAesGcmWithIv {
+  uint32 generated_iv_length = 1;
+  optional bytes additional_authenticated_data = 2;
+  uint32 tag_length_in_bytes = 3;
+}
+
+message EncryptionMechanismRsaOaep {
+  DigestAlgorithm digest_algorithm = 2;
+  DigestAlgorithm mgf_digest_algorithm = 3;
+  optional bytes label = 4;
+}
+
+message EncryptionMechanismRsaPkcs15 {}
+
+enum StatefulPrivateKeyState {
+  STATEFUL_PRIVATE_KEY_STATE_UNSPECIFIED = 0;
+  // Initial state for key, after key generation.
+  STATEFUL_PRIVATE_KEY_STATE_INIT = 1;
+  // Key has been prepared and is ready to use.
+  STATEFUL_PRIVATE_KEY_STATE_READY = 2;
+  // Key was zeroized.
+  STATEFUL_PRIVATE_KEY_STATE_ZEROIZED = 3;
+  // All signatures available on this key have been exhausted.
+  STATEFUL_PRIVATE_KEY_STATE_EXHAUSTED = 4;
+}
+
+message KeyInfo {
+  // UUID of the key.
+  bytes key_uuid = 1;
+  // Key class.
+  KeyClass key_class = 2;
+  // Key type. E.g., RSA, EC.
+  KeyType key_type = 3;
+  // Key sub type, if relevant.
+  // E.g., RSA-2048, EC-P256
+  optional string key_sub_type = 4;
+  // Object version
+  uint32 version = 5;
+  // Present for private and public keys. Absent for secret keys.
+  optional crypto.PublicKey public_key = 6;
+  oneof sub_type {
+    // Additional info is available for HSS private keys.
+    KeyInfoHSS hss = 7;
+    // Additional info is available for LMS private keys.
+    KeyInfoLMS lms = 8;
+    // Additional info is available for XMSS private keys.
+    KeyInfoXMSS xmss = 9;
+  }
+}
+
+message KeyInfoHSS {
+  uint32 l = 1;
+  repeated uint32 q = 2;
+  repeated uint32 q_available = 3;
+  repeated crypto.LMSTypeCode lms_types = 4;
+  repeated crypto.OTSTypeCode ots_types = 5;
+  uint32 num_sector_log2 = 6;
+  uint32 sector_num = 7;
+  bytes i = 8;
+  bytes t1 = 9;
+  StatefulPrivateKeyState state = 10;
+  uint32 helper_data_len = 11;
+}
+
+message KeyInfoLMS {
+  uint32 q = 2;
+  uint32 q_available = 3;
+  crypto.LMSTypeCode lms_type = 4;
+  crypto.OTSTypeCode ots_type = 5;
+  uint32 num_sector_log2 = 6;
+  uint32 sector_num = 7;
+  bytes i = 8;
+  bytes t1 = 9;
+  StatefulPrivateKeyState state = 10;
+  uint32 helper_data_len = 11;
+}
+
+message KeyInfoXMSS {
+  uint32 d = 1;
+  uint32 h = 2;
+  uint64 idx = 3;
+  uint64 idx_remaining = 4;
+  uint32 num_sector_log2 = 5;
+  uint32 sector_num = 6;
+  StatefulPrivateKeyState state = 7;
+  uint32 helper_len = 8;
+}
+
+message KeyPairGenerationParameters {
+  oneof keypair_generation_parameters {
+    KeyPairGenerationParametersHSS hss = 1;
+    KeyPairGenerationParametersLMS lms = 2;
+    KeyPairGenerationParametersRSA rsa = 3;
+    KeyPairGenerationParametersXMMS xmss = 4;
+  }
+}
+
+message KeyPairGenerationParametersRSA {
+  uint32 publicExponent = 1;
+}
+
+message KeyPairGenerationParametersHSS {
+  uint32 num_sector_log2 = 2;
+}
+
+message KeyPairGenerationParametersLMS {
+  uint32 num_sector_log2 = 2;
+}
+
+message KeyPairGenerationParametersXMMS {
+  uint32 num_sector_log2 = 2;
+}
+
+message MerkleLevelInfo {
+  LMSTypeCode lms_type = 1;
+  OTSTypeCode ots_type = 2;
+  optional uint32 c = 3;
+}
+
+message PublicKey {
+  oneof type {
+    PublicKeyCompositeC4a composite_c4a = 0xff;
+    PublicKeyRSA rsa = 1;
+    PublicKeyEC ec = 2;
+    PublicKeyHSS hss = 3;
+    PublicKeyMCE mce = 4;
+    PublicKeyDilithium dilithium = 6;
+    PublicKeyXMSS xmss = 7;
+    PublicKeySphincs sphincs = 8;
+    PublicKeyEdwards edwards = 0x09;
+    PublicKeyKyber kyber = 0x0a;
+    PublicKeyLMS lms = 0x0b;
+    PublicKeyMontgomery montgomery = 0x0c;
+    PublicKeyMLDSA ml_dsa = 0x0d;
+    PublicKeySLHDSA slh_dsa = 0x0e;
+    PublicKeyMLKEM ml_kem = 0x0f;
+  }
+}
+
+message PublicKeyCompositeC4a {
+  repeated PublicKey component_keys = 1;
+}
+
+message PublicKeyDilithium {
+  bytes variant_oid = 1;
+  bytes value = 2;
+}
+
+message PublicKeyEC {
+  bytes curve_oid = 1;
+  EcPoint point = 2;
+}
+
+message PublicKeyEdwards {
+  bytes curve_oid = 1;
+  bytes public_key = 2;
+}
+
+message PublicKeyHSS {
+  uint32 L = 1;
+  LMSTypeCode lms_type = 2;
+  OTSTypeCode ots_type = 3;
+  bytes I = 4;
+  bytes T1 = 5;
+}
+
+message PublicKeyKyber {
+  string parameters = 1;
+  bytes ntt_t = 2;
+  bytes rho = 3;
+}
+
+message PublicKeyMCE {
+  uint32 t = 1;
+  bytes value = 2;
+}
+
+message PublicKeyMLDSA {
+  string parameter_set = 1;
+  bytes value = 2;
+}
+
+message PublicKeyMLKEM {
+  string parameter_set = 1;
+  bytes ntt_t = 2;
+  bytes rho = 3;
+}
+
+message PublicKeyMontgomery {
+  bytes curve_oid = 1;
+  bytes u_little_endian = 2;
+}
+
+message PublicKeyLMS {
+  LMSTypeCode lms_type = 2;
+  OTSTypeCode ots_type = 3;
+  bytes I = 4;
+  bytes T1 = 5;
+}
+
+message PublicKeyRSA {
+  bytes public_exponent = 1;
+  bytes modulus = 2;
+}
+
+message PublicKeySLHDSA {
+  string parameter_set = 1;
+  bytes seed = 2;
+  bytes root = 3;
+}
+
+message PublicKeySphincs {
+  string parameters = 1;
+  bytes seed = 2;
+  bytes root = 3;
+}
+
+message PublicKeyXMSS {
+  XmssParameters parameters = 1;
+  bytes root = 2;
+  bytes seed = 3;
+}
+
+message XmssParameters {
+  bytes oid = 1;
+  uint32 parameter_set_id = 2;
+}
+
+message Signature {
+  // Mechanism used for the signature.
+  SigningMechanism mechanism = 1;
+  // Encoding of the signature bytes.
+  // Currently only relevant for ECDSA.
+  // Certificate encoding is the standard encoding.
+  // HSM encoding encodes the signature as the concatenation of R & S. This format is used by PKCS11.
+  SignatureEncoding encoding = 2;
+  // Signature byte value.
+  bytes value = 3;
+}
+
+enum SignatureEncoding {
+  SIGNATURE_ENCODING_UNSPECIFIED = 0;
+  SIGNATURE_ENCODING_HSM = 1;
+  SIGNATURE_ENCODING_CERTIFICATE = 2;
+}
+
+message SigningMechanism {
+  oneof type {
+    // Simple signing mechanisms, just a mechanism type name.
+    SigningMechanismSimple simple = 1;
+    // Composite signatures contain multiple sub-signatures.
+    SigningMechanismCompositeC4a composite_c4a = 2;
+    // RSA-PSS takes parameters
+    SigningMechanismRsaPss rsa_pss = 3;
+    // Parameters for the C4A INCLUSION1 verification algorithm.
+    SigningMechanismC4AInclusion1 c4a_inclusion1 = 4;
+    // Use a signing mechanism with a context, such as ML-DSA or SLH-DSA.
+    // The context is optional.
+    SigningMechanismWithContext with_context = 5;
+  }
+}
+
+message SigningMechanismSimple {
+  // Mechanism type name. See `spa-ops recite sign-mech`.
+  string type = 1;
+}
+
+message SigningMechanismCompositeC4a {
+  // Composite signatures contain multiple sub-signatures, each with their own mechanism.
+  repeated SigningMechanism component_mechanisms = 1;
+}
+
+message SigningMechanismRsaPss {
+  // RSA-PSS mechanism type name. See `spa-ops recite sign-mech`.
+  string type = 1;
+  // Salt length. Defaults to 20.
+  optional uint32 salt_length = 2;
+  // Digest Algorithm.
+  DigestAlgorithm digest_algorithm = 3;
+  // Mask generation function.
+  DigestAlgorithm mgf_digest_algorithm = 4;
+}
+
+message SigningMechanismC4AInclusion1 {
+  // DER-encoded inclusion parameters.
+  bytes inclusion_params = 1;
+}
+
+message SigningMechanismWithContext {
+  // Mechanism type name. See `spa-ops recite sign-mech`.
+  string type = 1;
+  // Signature context. Leave empty for a null context.
+  bytes context = 2;
+}
+
+// If adding a new type, please rerun `spa/generate-grpc-enums.sh`
+// GENERATED BY spa-serialization-generator: DO NOT EDIT
+enum DigestAlgorithm {
+  DIGEST_ALGORITHM_UNSPECIFIED = 0;
+  DIGEST_ALGORITHM_SHA1 = 768;
+  DIGEST_ALGORITHM_SHA224 = 769;
+  DIGEST_ALGORITHM_SHA256 = 770;
+  DIGEST_ALGORITHM_SHA384 = 771;
+  DIGEST_ALGORITHM_SHA512 = 772;
+  DIGEST_ALGORITHM_SHA512_224 = 773;
+  DIGEST_ALGORITHM_SHA512_256 = 774;
+  DIGEST_ALGORITHM_SHA3_224 = 775;
+  DIGEST_ALGORITHM_SHA3_256 = 776;
+  DIGEST_ALGORITHM_SHA3_384 = 777;
+  DIGEST_ALGORITHM_SHA3_512 = 778;
+  DIGEST_ALGORITHM_SHAKE256_192 = 779;
+  DIGEST_ALGORITHM_SHAKE256_256 = 780;
+  DIGEST_ALGORITHM_SHAKE128_256 = 784;
+  DIGEST_ALGORITHM_SHAKE256_512 = 785;
+  DIGEST_ALGORITHM_SHA256_192 = 781;
+  DIGEST_ALGORITHM_SHAKE128_XOF = 782;
+  DIGEST_ALGORITHM_SHAKE256_XOF = 783;
+}
+
+enum KeyClass {
+  KEY_CLASS_UNSPECIFIED = 0;
+  KEY_CLASS_PUBLIC_KEY = 3;
+  KEY_CLASS_PRIVATE_KEY = 4;
+  KEY_CLASS_SECRET_KEY = 5;
+}
+
+enum KeyType {
+  KEY_TYPE_UNSPECIFIED = 0;
+  KEY_TYPE_RSA = 1;
+  KEY_TYPE_EC = 2;
+  KEY_TYPE_HSS = 3;
+  KEY_TYPE_MCE = 4;
+  KEY_TYPE_DILITHIUM = 6;
+  KEY_TYPE_XMSS = 7;
+  KEY_TYPE_SPHINCS = 8;
+  KEY_TYPE_EDWARDS = 9;
+  KEY_TYPE_KYBER = 10;
+  KEY_TYPE_LMS = 11;
+  KEY_TYPE_MONTGOMERY = 12;
+  KEY_TYPE_ML_DSA = 13;
+  KEY_TYPE_SLH_DSA = 14;
+  KEY_TYPE_ML_KEM = 15;
+  KEY_TYPE_AES = 17;
+  KEY_TYPE_GENERIC_SECRET = 16;
+  KEY_TYPE_ANY = 255;
+}
+
+enum LMSTypeCode {
+  LMS_TYPE_CODE_UNSPECIFIED = 0;
+  LMS_TYPE_CODE_LMS_SHA256_M24_H3 = 206176258;
+  LMS_TYPE_CODE_LMS_SHA256_M24_H5 = 10;
+  LMS_TYPE_CODE_LMS_SHA256_M24_H10 = 11;
+  LMS_TYPE_CODE_LMS_SHA256_M24_H15 = 12;
+  LMS_TYPE_CODE_LMS_SHA256_M24_H20 = 13;
+  LMS_TYPE_CODE_LMS_SHA256_M24_H25 = 14;
+  LMS_TYPE_CODE_LMS_SHA256_M32_H3 = 206176257;
+  LMS_TYPE_CODE_LMS_SHA256_M32_H5 = 5;
+  LMS_TYPE_CODE_LMS_SHA256_M32_H10 = 6;
+  LMS_TYPE_CODE_LMS_SHA256_M32_H15 = 7;
+  LMS_TYPE_CODE_LMS_SHA256_M32_H20 = 8;
+  LMS_TYPE_CODE_LMS_SHA256_M32_H25 = 9;
+  LMS_TYPE_CODE_LMS_SHAKE_M24_H3 = 206176260;
+  LMS_TYPE_CODE_LMS_SHAKE_M24_H5 = 20;
+  LMS_TYPE_CODE_LMS_SHAKE_M24_H10 = 21;
+  LMS_TYPE_CODE_LMS_SHAKE_M24_H15 = 22;
+  LMS_TYPE_CODE_LMS_SHAKE_M24_H20 = 23;
+  LMS_TYPE_CODE_LMS_SHAKE_M24_H25 = 24;
+  LMS_TYPE_CODE_LMS_SHAKE_M32_H3 = 206176259;
+  LMS_TYPE_CODE_LMS_SHAKE_M32_H5 = 15;
+  LMS_TYPE_CODE_LMS_SHAKE_M32_H10 = 16;
+  LMS_TYPE_CODE_LMS_SHAKE_M32_H15 = 17;
+  LMS_TYPE_CODE_LMS_SHAKE_M32_H20 = 18;
+  LMS_TYPE_CODE_LMS_SHAKE_M32_H25 = 19;
+  LMS_TYPE_CODE_C4A_LMS_SHA256_M24_H5 = -536870911;
+  LMS_TYPE_CODE_C4A_LMS_SHA256_M24_H10 = -536870910;
+  LMS_TYPE_CODE_C4A_LMS_SHA256_M24_H15 = -536870909;
+  LMS_TYPE_CODE_C4A_LMS_SHA256_M24_H20 = -536870908;
+  LMS_TYPE_CODE_C4A_LMS_SHA256_M24_H25 = -536870907;
+}
+
+enum OTSTypeCode {
+  OTS_TYPE_CODE_UNSPECIFIED = 0;
+  OTS_TYPE_CODE_LMOTS_SHA256_N24_W1 = 5;
+  OTS_TYPE_CODE_LMOTS_SHA256_N24_W2 = 6;
+  OTS_TYPE_CODE_LMOTS_SHA256_N24_W4 = 7;
+  OTS_TYPE_CODE_LMOTS_SHA256_N24_W8 = 8;
+  OTS_TYPE_CODE_LMOTS_SHA256_N32_W1 = 1;
+  OTS_TYPE_CODE_LMOTS_SHA256_N32_W2 = 2;
+  OTS_TYPE_CODE_LMOTS_SHA256_N32_W4 = 3;
+  OTS_TYPE_CODE_LMOTS_SHA256_N32_W8 = 4;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N24_W1 = 13;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N24_W2 = 14;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N24_W4 = 15;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N24_W8 = 16;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N32_W1 = 9;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N32_W2 = 10;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N32_W4 = 11;
+  OTS_TYPE_CODE_LMOTS_SHAKE_N32_W8 = 12;
+  OTS_TYPE_CODE_C4A_LMOTS_SHA256_N24_W1 = -536870911;
+  OTS_TYPE_CODE_C4A_LMOTS_SHA256_N24_W2 = -536870910;
+  OTS_TYPE_CODE_C4A_LMOTS_SHA256_N24_W4 = -536870909;
+  OTS_TYPE_CODE_C4A_LMOTS_SHA256_N24_W8 = -536870908;
+}
+

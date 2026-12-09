@@ -1,1 +1,71 @@
 # mtc-integration
+
+Integration code for using a Crypto4A QxHSM as the signing HSM of a
+[Merkle Tree Certificate](https://datatracker.ietf.org/doc/draft-ietf-plants-merkle-tree-certs/) (MTC) CA.
+
+This repository is a working area shared with external collaborators. Expect breaking changes; nothing
+here is a stable API yet.
+
+## Layout
+
+```
+.
+├── api/v5.0.1/proto/   QxHSM gRPC API from firmware 5.0.1, copied as-is
+└── go/                 Go module
+    ├── cmd/mtc/        CLI for trying the library against a QxHSM
+    ├── pkg/crypto4a/   crypto.Signer backed by a QxHSM key
+    └── pkg/pb/         Go code generated from api/ (make generate)
+```
+
+## Go library
+
+`pkg/crypto4a` exposes a key held in the QxHSM as a standard `crypto.Signer`, over the Keyman gRPC API
+([connect-go](https://connectrpc.com)). It supports ML-DSA (pure, or HashML-DSA with SHA-512), ECDSA
+(P-256, P-384, P-521) and Ed25519 keys. `Public()` returns the standard library key type.
+
+```go
+import "github.com/Crypto4A-Labs/mtc-integration/go/pkg/crypto4a"
+
+conn, err := crypto4a.Connect(ctx, crypto4a.Config{URL: "https://qxhsm.example:8443"})
+if err != nil {
+	return err
+}
+signer, err := conn.Signer(ctx, keyID) // keyID is the key's UUID in the HSM
+if err != nil {
+	return err
+}
+sig, err := signer.Sign(nil, message, crypto.Hash(0)) // pure ML-DSA or Ed25519
+```
+
+`Config.HTTPClient` sets the HTTP client. gRPC needs HTTP/2, so an `http://` URL needs a transport that
+allows unencrypted HTTP/2.
+
+## CLI
+
+- `mtc roundtrip --url ... --generation-type ML-DSA-44`: generates a key pair, signs, verifies with the
+  public key, then deletes both keys.
+- `mtc recite --url ...`: lists the HSM's key pair generation types and signing mechanisms.
+
+## Building
+
+Needs Go 1.27 (for `crypto/mldsa`), and `protoc` to regenerate the bindings.
+
+```sh
+cd go
+make generate   # regenerate pkg/pb from api/
+make test
+make            # build bin/mtc
+```
+
+Then, from the repository root, `. ./setenv.sh` in bash or zsh puts `go/bin` on your `PATH` and loads
+tab completion for `mtc`. In zsh, `compinit` must have run first, as it does in most setups.
+
+## API
+
+The `.proto` files are copied unchanged from the firmware, one directory per firmware version.
+`keyman_service.proto` (service `Keyman`) holds the key management and signing calls. The files have no
+`go_package` option, so the Makefile maps each one to a Go package.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

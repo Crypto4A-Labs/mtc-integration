@@ -1,0 +1,503 @@
+// #########################################################################
+// Copyright 2024 by Crypto4A Technologies Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
+// Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+// NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+// USE OR OTHER DEALINGS IN THE SOFTWARE.
+// #########################################################################
+
+syntax = "proto3";
+
+package com.crypto4a.spa.proto.protocol;
+
+import "crypto.proto";
+
+message Authority {
+  oneof type {
+    AuthorityUser user = 0x31;
+    AuthorityQuorum quorum = 0x32;
+  }
+}
+
+message AuthorityUser {
+}
+
+message AuthorityQuorum {
+  // The threshold of combined weights to perform an authorized operation via an auth request or pre-authorized operation
+  // These weights come from the HsmLink value on MEMBER links.
+  uint32 threshold = 1;
+}
+
+enum ComplianceMode {
+  COMPLIANCE_MODE_UNSPECIFIED = 0;
+  COMPLIANCE_MODE_STANDARD = 1;
+  COMPLIANCE_MODE_FIPS = 2;
+}
+
+message HsmDerivationMechanism {
+  oneof type {
+    HsmDerivationMechanismEcdh1 ecdh1 = 1;
+    HsmDerivationMechanismEcdh1Hkdf ecdh1_hkdf = 2;
+    HsmDerivationMechanismEcdh1HmacKdf ecdh1_hmac_kdf = 3;
+    HsmDerivationMechanismGenericKdf generic_kdf = 4;
+    HsmDerivationMechanismHmacKdf hmac_hdf = 5;
+  }
+}
+
+message HsmDerivationMechanismEcdh1 {
+  // Type must be one of:
+  // - ECDH1_KDF
+  // - ECDH1_COFACTOR_KDF
+  // - ECDH1_NIST_KDF
+  // - ECDH1_COFACTOR_NIST_KDF
+  HsmDerivationType type = 1;
+  // KDF algorithm
+  optional crypto.DigestAlgorithm kdf_algorithm = 2;
+  // Optional. Shared data.
+  bytes shared_data = 3;
+  // Required. Public key to derive the shared secret with.
+  crypto.PublicKey public_key = 4;
+  // Optional. UUIDs of additional keys to mix into the secret.
+  repeated bytes auxiliary_key_uuids = 5;
+}
+
+message HsmDerivationMechanismEcdh1Hkdf {
+  // Type must be one of ECDH1_HKDF and ECDH1_COFACTOR_HKDF.
+  HsmDerivationType type = 1;
+  // KDF algorithm
+  optional crypto.DigestAlgorithm kdf_algorithm = 2;
+  // Optional salt.
+  bytes salt = 3;
+  // Optional shared data.
+  bytes shared_data = 4;
+  // Required. Public key to derive the shared secret with.
+  crypto.PublicKey public_key = 5;
+  // Optional. UUIDs of additional keys to mix into the secret.
+  repeated bytes auxiliary_key_uuids = 6;
+}
+
+message HsmDerivationMechanismEcdh1HmacKdf {
+  // Type must be one of ECDH1_HMAC_KDF and ECDH1_COFACTOR_HMAC_KDF.
+  HsmDerivationType type = 1;
+  // HMAC algorithm
+  optional HsmHmacAlgorithm hmac_algorithm = 2;
+  // Optional label.
+  bytes label = 3;
+  // Optional context
+  bytes context = 4;
+  // Required. Public key to derive the shared secret with.
+  crypto.PublicKey public_key = 5;
+  // Optional. UUIDs of additional keys to mix into the secret.
+  repeated bytes auxiliary_key_uuids = 6;
+}
+
+message HsmDerivationMechanismGenericKdf {
+  // Required. KDF algorithm.
+  crypto.DigestAlgorithm kdf_algorithm = 1;
+  // Optional salt.
+  bytes salt = 2;
+  // Optional shared data.
+  bytes shared_data = 3;
+  // Optional. UUIDs of additional keys to mix into the secret.
+  repeated bytes auxiliary_key_uuids = 4;
+}
+
+message HsmDerivationMechanismHmacKdf {
+  // Optional. HMAC algorithm.
+  optional HsmHmacAlgorithm hmac_algorithm = 1;
+  // Optional. Label.
+  bytes label = 2;
+  // Optional. Context.
+  bytes context = 3;
+  // Optional. UUIDs of additional keys to mix into the secret.
+  repeated bytes auxiliary_key_uuids = 4;
+}
+
+message HsmEncapsulationMechanism {
+  oneof type {
+    HsmEncapsulationMechanismSimple simple = 1;
+  }
+}
+
+message HsmEncapsulationMechanismSimple {
+  // Encapsulation mechanism. See `spa-ops recite encapsulate-mech`
+  HsmEncapsulationType type = 1;
+}
+
+message HsmKeyCapabilityFlag {
+  HsmKeyCapability capability = 1;
+  bool value = 2;
+}
+
+// HsmLink describes a link to another object as it exists on the HSM.
+message HsmLink {
+  // Link ID.
+  uint32 id = 1;
+  // Link type, from the perspective of the current object.
+  HsmLinkType linkType = 2;
+  // Link flags
+  uint32 flags = 3;
+  // UUID of the linkee.
+  bytes handle = 4;
+  // Type-dependent value.
+  // For Members, this is the big-endian weight.
+  optional bytes value = 5;
+}
+
+// Description of a link to be created on the HSM.
+message HsmLinkDescriptor {
+  // Link type
+  HsmLinkType linkType = 2;
+  // Link flags
+  uint32 flags = 3;
+  // UUID of another object to link to.
+  bytes handle = 4;
+  // Type-dependent value.
+  // For Members, this is the big-endian weight.
+  optional bytes value = 5;
+}
+
+// Description of a key to be created on the HSM.
+message HsmKeyDescriptor {
+  // Keys are objects and are similarly described.
+  HsmObjectDescriptor object_descriptor = 1;
+  // Key capabilities. Unspecified capabilities default to OFF.
+  repeated HsmKeyCapabilityFlag capabilities = 2;
+}
+
+message HsmObjectPropertyFlag {
+  HsmObjectProperty property = 1;
+  bool value = 2;
+}
+
+// Description of an object to be created on the HSM.
+message HsmObjectDescriptor {
+  // Object class. Required for unwrap. Ignored otherwise.
+  optional HsmObjectClass object_class = 2;
+  // Object type. Required for unwrap. Ignored otherwise.
+  optional HsmObjectType object_type = 3;
+  // Object sub type code. Ignored.
+  optional uint32 object_sub_type = 4;
+  // Optional. Object properties. See the object model for the default object properties.
+  repeated HsmObjectPropertyFlag properties = 6;
+  // Optional. Metadata key/value pairs.
+  // See the object model for common keys.
+  // E.g., use `c4a.label` for labels.
+  // Keys should be namespaced and must not contain whitespace.
+  map<string, string> metadata = 7;
+  // Optional. Links to other objects.
+  repeated HsmLinkDescriptor links = 8;
+}
+
+// Basic information about an object. Available for all objects on the HSM.
+message HsmObjectInfo {
+  // UUID of the object.
+  bytes uuid = 1;
+  // Object class.
+  HsmObjectClass object_class = 2;
+  // Object type.
+  HsmObjectType object_type = 3;
+  // Object sub type. May be unknown.
+  optional uint32 object_sub_type = 4;
+  // Object version. Internal.
+  uint32 version = 5;
+  // Properties set on the object.
+  repeated HsmObjectProperty properties = 6;
+  // Capabilities set on the object.
+  repeated HsmKeyCapability capabilities = 7;
+  uint32 origin = 8;
+  // Object fingerprint. Only valid for keys.
+  optional bytes fingerprint = 9;
+  // Key size in bits. Only valid for secret keys.
+  optional uint32 key_size_in_bits = 10;
+  uint32 revision_number = 11;
+}
+
+message HsmPackingMechanism {
+  oneof type {
+    HsmPackingMechanismAesWrap aes_wrap = 1;
+  }
+}
+
+message HsmPackingMechanismAesWrap {
+  // Optional. Packing properties.
+  repeated HsmPackingProperty packing_properties = 1;
+  // Wrapping mechanism to use.
+  HsmWrappingMechanism wrapping_mechanism = 2;
+}
+
+enum HsmPackingProperty {
+  HSM_PACKING_PROPERTY_UNSPECIFIED = 0;
+  HSM_PACKING_PROPERTY_IGNORE_LINKS = 1;
+}
+
+message HsmWrappingMechanism {
+  oneof hsm_wrapping_mechanism {
+    HsmWrappingMechanismAESCbcPad aes_cbc_pad = 1;
+    HsmWrappingMechanismAESKeyWrap aes_key_wrap = 2;
+    HsmWrappingMechanismAESKeyWrapWithPadding aes_key_wrap_with_padding = 3;
+    HsmWrappingMechanismEcdhAes ecdh_aes = 4;
+    HsmWrappingMechanismKyberAESKeyWrap kyber_aes_key_wrap = 5;
+    HsmWrappingMechanismMceAESKeyWrap mce_aes_key_wrap = 6;
+    HsmWrappingMechanismRsaOaepAes rsa_oeap_aes = 7;
+    HsmWrappingMechanismRsaPkcs15 rsa_pkcs15 = 8;
+    HsmWrappingMechanismRsaPkcsOAEP rsa_pkcs_oaep = 9;
+    HsmWrappingMechanismMlkemAESKeyWrap ml_kem_aes_key_wrap = 10;
+  }
+}
+
+message HsmWrappingMechanismAESCbcPad {
+  // Optional. Aiv.
+  optional bytes aiv = 1;
+}
+
+message HsmWrappingMechanismAESKeyWrap {
+  // Optional. Initialization vector.
+  optional bytes iv = 1;
+}
+
+message HsmWrappingMechanismAESKeyWrapWithPadding {
+  // Optional. Aiv.
+  optional bytes aiv = 1;
+}
+
+message HsmWrappingMechanismEcdhAes {
+  // AES key bit size. Must be a valid AES key size.
+  uint32 aes_bit_size = 1;
+  // KDF algorithm.
+  crypto.DigestAlgorithm kdf_algorithm = 2;
+  // Optional. Shared data for wrapping.
+  optional bytes shared_data = 3;
+}
+
+message HsmWrappingMechanismKyberAESKeyWrap {}
+
+message HsmWrappingMechanismMceAESKeyWrap {}
+
+message HsmWrappingMechanismMlkemAESKeyWrap {}
+
+message HsmWrappingMechanismRsaOaepAes {
+  // AES key bit size. Must be a valid AES key size.
+  uint32 aes_bit_size = 1;
+  // Digest algorithm to use.
+  crypto.DigestAlgorithm digest_algorithm = 2;
+  // Mask generation function to use.
+  crypto.DigestAlgorithm mgf_digest_algorithm = 3;
+  // Optional. Label.
+  optional bytes label = 4;
+}
+
+message HsmWrappingMechanismRsaPkcs15 {}
+
+message HsmWrappingMechanismRsaPkcsOAEP {
+  // Digest algorithm to use.
+  crypto.DigestAlgorithm digest_algorithm = 2;
+  // Mask generation function to use.
+  crypto.DigestAlgorithm mgf_digest_algorithm = 3;
+  // Optional. Label.
+  optional bytes label = 4;
+}
+
+
+message Policy {
+  oneof type {
+    PolicyAccess access = 1;
+    PolicyOwner owner = 2;
+    PolicyTime time = 3;
+  }
+}
+
+// Access policy, used in FIPS mode.
+// Tracks the login state.
+message PolicyAccess {
+  bool logged_in = 1;
+}
+
+message PolicyOwner {}
+
+// The current HSM time policy.
+message PolicyTime {
+  // Current mode. E.g., OPEN or LOCKED.
+  string mode = 1;
+}
+
+// If adding a new type, please rerun `spa/generate-grpc-enums.sh`
+// GENERATED BY spa-serialization-generator: DO NOT EDIT
+enum AuthorityType {
+  AUTHORITY_TYPE_UNSPECIFIED = 0;
+  AUTHORITY_TYPE_USER = 49;
+  AUTHORITY_TYPE_QUORUM = 50;
+}
+
+enum HsmDerivationType {
+  HSM_DERIVATION_TYPE_UNSPECIFIED = 0;
+  HSM_DERIVATION_TYPE_ECDH1_KDF = 1062;
+  HSM_DERIVATION_TYPE_ECDH1_NIST_KDF = 1056;
+  HSM_DERIVATION_TYPE_ECDH1_HKDF = 1057;
+  HSM_DERIVATION_TYPE_ECDH1_HMAC_KDF = 1058;
+  HSM_DERIVATION_TYPE_ECDH1_COFACTOR_KDF = 1063;
+  HSM_DERIVATION_TYPE_ECDH1_COFACTOR_NIST_KDF = 1059;
+  HSM_DERIVATION_TYPE_ECDH1_COFACTOR_HKDF = 1060;
+  HSM_DERIVATION_TYPE_ECDH1_COFACTOR_HMAC_KDF = 1061;
+  HSM_DERIVATION_TYPE_HMAC_KDF = 1044;
+  HSM_DERIVATION_TYPE_GENERIC_HKDF = 1043;
+}
+
+enum HsmEncapsulationType {
+  HSM_ENCAPSULATION_TYPE_UNSPECIFIED = 0;
+  HSM_ENCAPSULATION_TYPE_MCE_KEM = 2064;
+  HSM_ENCAPSULATION_TYPE_KYBER_KEM = 2065;
+  HSM_ENCAPSULATION_TYPE_ML_KEM = 2066;
+}
+
+enum HsmHmacAlgorithm {
+  HSM_HMAC_ALGORITHM_UNSPECIFIED = 0;
+  HSM_HMAC_ALGORITHM_SHA1 = 1600;
+  HSM_HMAC_ALGORITHM_SHA224 = 1601;
+  HSM_HMAC_ALGORITHM_SHA256 = 1602;
+  HSM_HMAC_ALGORITHM_SHA384 = 1603;
+  HSM_HMAC_ALGORITHM_SHA512 = 1604;
+  HSM_HMAC_ALGORITHM_SHA3_224 = 1605;
+  HSM_HMAC_ALGORITHM_SHA3_256 = 1606;
+  HSM_HMAC_ALGORITHM_SHA3_384 = 1607;
+  HSM_HMAC_ALGORITHM_SHA3_512 = 1608;
+}
+
+enum HsmKeyCapability {
+  HSM_KEY_CAPABILITY_UNSPECIFIED = 0;
+  HSM_KEY_CAPABILITY_ENCRYPT = 257;
+  HSM_KEY_CAPABILITY_DECRYPT = 258;
+  HSM_KEY_CAPABILITY_WRAP = 259;
+  HSM_KEY_CAPABILITY_UNWRAP = 260;
+  HSM_KEY_CAPABILITY_SIGN = 261;
+  HSM_KEY_CAPABILITY_VERIFY = 262;
+  HSM_KEY_CAPABILITY_DERIVE = 263;
+  HSM_KEY_CAPABILITY_UNAUTHORIZED = 264;
+  HSM_KEY_CAPABILITY_PACK = 265;
+  HSM_KEY_CAPABILITY_UNPACK = 266;
+  HSM_KEY_CAPABILITY_DBSEC_DPK = 267;
+  HSM_KEY_CAPABILITY_DBSEC_DDK = 268;
+  HSM_KEY_CAPABILITY_TAMP_APEX = 270;
+  HSM_KEY_CAPABILITY_TAMP_PROCESS = 271;
+  HSM_KEY_CAPABILITY_FIRMWARE_SIGN = 272;
+  HSM_KEY_CAPABILITY_CODE_SIGN = 273;
+  HSM_KEY_CAPABILITY_PROOF_OF_ORIGIN = 274;
+  HSM_KEY_CAPABILITY_ARCHIVE = 269;
+  HSM_KEY_CAPABILITY_BEACON = 278;
+  HSM_KEY_CAPABILITY_ENCAPSULATE = 276;
+  HSM_KEY_CAPABILITY_DECAPSULATE = 277;
+  HSM_KEY_CAPABILITY_ATTEST = 275;
+}
+
+enum HsmKeystore {
+  HSM_KEYSTORE_UNSPECIFIED = 0;
+  HSM_KEYSTORE_GLOBAL = 257;
+  HSM_KEYSTORE_VOLATILE = 258;
+  HSM_KEYSTORE_IKS = 256;
+  HSM_KEYSTORE_OWNER = 261;
+  HSM_KEYSTORE_PLATFORM = 259;
+  HSM_KEYSTORE_POST_TAMPER = 260;
+  HSM_KEYSTORE_ACCESS = 262;
+}
+
+enum HsmLinkType {
+  HSM_LINK_TYPE_UNSPECIFIED = 0;
+  HSM_LINK_TYPE_MANAGED = 513;
+  HSM_LINK_TYPE_USED_BY = 514;
+  HSM_LINK_TYPE_VERIFIED_AUTH_KEY = 517;
+  HSM_LINK_TYPE_TARGET = 518;
+  HSM_LINK_TYPE_REFERENCED_BY = 519;
+  HSM_LINK_TYPE_MEMBER = 520;
+  HSM_LINK_TYPE_SECURITY_OFFICER = 521;
+  HSM_LINK_TYPE_MANAGED_TARGET = 522;
+  HSM_LINK_TYPE_USED_BY_TARGET = 523;
+  HSM_LINK_TYPE_AUTHORITY_TARGET = 524;
+  HSM_LINK_TYPE_FW_VERIFICATION = 768;
+  HSM_LINK_TYPE_AUTH_PUB_KEY = 769;
+  HSM_LINK_TYPE_ENC_PUB_KEY = 770;
+  HSM_LINK_TYPE_ARCHIVED_BY = 771;
+}
+
+enum HsmObjectClass {
+  HSM_OBJECT_CLASS_UNSPECIFIED = 0;
+  HSM_OBJECT_CLASS_DATA = 1;
+  HSM_OBJECT_CLASS_CERTIFICATE = 2;
+  HSM_OBJECT_CLASS_PUBLIC_KEY = 3;
+  HSM_OBJECT_CLASS_PRIVATE_KEY = 4;
+  HSM_OBJECT_CLASS_SECRET_KEY = 5;
+  HSM_OBJECT_CLASS_SPLIT_KEY = 6;
+  HSM_OBJECT_CLASS_AUTHORITY = 7;
+  HSM_OBJECT_CLASS_ENTITLEMENT = 10;
+  HSM_OBJECT_CLASS_AUTH_REQUEST = 11;
+  HSM_OBJECT_CLASS_POLICY = 12;
+}
+
+enum HsmObjectProperty {
+  HSM_OBJECT_PROPERTY_UNSPECIFIED = 0;
+  HSM_OBJECT_PROPERTY_GLOBAL = 257;
+  HSM_OBJECT_PROPERTY_VOLATILE = 258;
+  HSM_OBJECT_PROPERTY_READ_ONLY = 1;
+  HSM_OBJECT_PROPERTY_NOT_DELETEABLE = 2;
+  HSM_OBJECT_PROPERTY_NOT_EXTRACTABLE = 3;
+  HSM_OBJECT_PROPERTY_NEVER_EXTRACTABLE = 7;
+  HSM_OBJECT_PROPERTY_LOCALLY_GENERATED = 6;
+  HSM_OBJECT_PROPERTY_TRUSTED = 4;
+  HSM_OBJECT_PROPERTY_WRAP_WITH_TRUSTED = 5;
+  HSM_OBJECT_PROPERTY_AUDITED = 8;
+  HSM_OBJECT_PROPERTY_PLATFORM = 259;
+  HSM_OBJECT_PROPERTY_POST_TAMPER = 260;
+  HSM_OBJECT_PROPERTY_OWNER = 261;
+  HSM_OBJECT_PROPERTY_ACCESS = 262;
+  HSM_OBJECT_PROPERTY_EXTRACTED = 9;
+  HSM_OBJECT_PROPERTY_PROCESSED = 10;
+  HSM_OBJECT_PROPERTY_AUTHORIZED = 11;
+}
+
+enum HsmObjectType {
+  HSM_OBJECT_TYPE_UNSPECIFIED = 0;
+  HSM_OBJECT_TYPE_RSA = 1;
+  HSM_OBJECT_TYPE_ECC = 2;
+  HSM_OBJECT_TYPE_HSS = 3;
+  HSM_OBJECT_TYPE_MCE = 4;
+  HSM_OBJECT_TYPE_DILITHIUM = 6;
+  HSM_OBJECT_TYPE_XMSS = 7;
+  HSM_OBJECT_TYPE_SPHINCS = 8;
+  HSM_OBJECT_TYPE_EDWARDS = 9;
+  HSM_OBJECT_TYPE_KYBER = 10;
+  HSM_OBJECT_TYPE_LMS = 11;
+  HSM_OBJECT_TYPE_MONTGOMERY = 12;
+  HSM_OBJECT_TYPE_ML_DSA = 13;
+  HSM_OBJECT_TYPE_SLH_DSA = 14;
+  HSM_OBJECT_TYPE_ML_KEM = 15;
+  HSM_OBJECT_TYPE_GENERIC_SECRET = 16;
+  HSM_OBJECT_TYPE_AES = 17;
+  HSM_OBJECT_TYPE_XOR = 32;
+  HSM_OBJECT_TYPE_M_OF_N = 33;
+  HSM_OBJECT_TYPE_USER = 49;
+  HSM_OBJECT_TYPE_QUORUM = 50;
+  HSM_OBJECT_TYPE_GROUP = 64;
+  HSM_OBJECT_TYPE_SESSION = 65;
+  HSM_OBJECT_TYPE_COUNTER = 80;
+  HSM_OBJECT_TYPE_X509 = 96;
+  HSM_OBJECT_TYPE_TAF = 97;
+  HSM_OBJECT_TYPE_TAF_ENC = 98;
+  HSM_OBJECT_TYPE_GENERIC_DATA = 112;
+  HSM_OBJECT_TYPE_OWNER = 128;
+  HSM_OBJECT_TYPE_ACCESS = 129;
+  HSM_OBJECT_TYPE_TIME = 130;
+}
+

@@ -1,0 +1,243 @@
+package crypto4a
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/asn1"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"connectrpc.com/connect"
+
+	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/cryptopb"
+	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb"
+	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb/keymanpbconnect"
+)
+
+var keyID = KeyID{1, 2, 3}
+
+// fakeKeyman serves a single software key as keyID, and records the last
+// signing mechanism it was asked for.
+type fakeKeyman struct {
+	keymanpbconnect.UnimplementedKeymanHandler
+	key      crypto.Signer
+	lastMech string
+}
+
+func (f *fakeKeyman) Recite(context.Context, *connect.Request[keymanpb.RequestRecite]) (*connect.Response[keymanpb.ResponseRecite], error) {
+	return connect.NewResponse(&keymanpb.ResponseRecite{}), nil
+}
+
+func (f *fakeKeyman) GetKeyInfo(_ context.Context, req *connect.Request[keymanpb.RequestKeyInfo]) (*connect.Response[keymanpb.ResponseKeyInfo], error) {
+	if !bytes.Equal(req.Msg.GetKeyUuid(), keyID[:]) {
+		return nil, connect.NewError(connect.CodeNotFound, nil)
+	}
+	pub, err := toProto(f.key.Public())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&keymanpb.ResponseKeyInfo{KeyInfo: &cryptopb.KeyInfo{
+		KeyUuid:   keyID[:],
+		KeyClass:  cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY,
+		PublicKey: pub,
+	}}), nil
+}
+
+func (f *fakeKeyman) Sign(_ context.Context, req *connect.Request[keymanpb.RequestSign]) (*connect.Response[keymanpb.ResponseSign], error) {
+	return f.sign(req.Msg, false)
+}
+
+func (f *fakeKeyman) SignDigest(_ context.Context, req *connect.Request[keymanpb.RequestSign]) (*connect.Response[keymanpb.ResponseSign], error) {
+	return f.sign(req.Msg, true)
+}
+
+func (f *fakeKeyman) sign(req *keymanpb.RequestSign, digest bool) (*connect.Response[keymanpb.ResponseSign], error) {
+	mech := req.GetParameters().GetMechanism()
+	f.lastMech = mech.GetSimple().GetType() + mech.GetWithContext().GetType()
+	if digest {
+		f.lastMech = "digest:" + f.lastMech
+	}
+	var sig []byte
+	var err error
+	switch k := f.key.(type) {
+	case *mldsa.PrivateKey:
+		if digest {
+			sig = []byte("HashML-DSA") // not implemented by crypto/mldsa
+		} else {
+			sig, err = k.Sign(nil, req.GetData(), &mldsa.Options{Context: string(mech.GetWithContext().GetContext())})
+		}
+	case *ecdsa.PrivateKey:
+		sig, err = ecdsa.SignASN1(rand.Reader, k, req.GetData())
+	case ed25519.PrivateKey:
+		sig = ed25519.Sign(k, req.GetData())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&keymanpb.ResponseSign{Signature: &cryptopb.Signature{Value: sig}}), nil
+}
+
+func toProto(pub crypto.PublicKey) (*cryptopb.PublicKey, error) {
+	switch pub := pub.(type) {
+	case *mldsa.PublicKey:
+		return &cryptopb.PublicKey{Type: &cryptopb.PublicKey_MlDsa{MlDsa: &cryptopb.PublicKeyMLDSA{
+			ParameterSet: pub.Parameters().String(), Value: pub.Bytes(),
+		}}}, nil
+	case *ecdsa.PublicKey:
+		point, err := pub.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		oid, _ := asn1.Marshal(oidP256)
+		size := (len(point) - 1) / 2
+		return &cryptopb.PublicKey{Type: &cryptopb.PublicKey_Ec{Ec: &cryptopb.PublicKeyEC{
+			CurveOid: oid,
+			// The HSM sends Java BigInteger bytes: a leading zero sign byte
+			// on x, and leading zeroes stripped on y.
+			Point: &cryptopb.EcPoint{X: append([]byte{0}, point[1:1+size]...), Y: bytes.TrimLeft(point[1+size:], "\x00")},
+		}}}, nil
+	case ed25519.PublicKey:
+		oid, _ := asn1.Marshal(oidEd25519)
+		return &cryptopb.PublicKey{Type: &cryptopb.PublicKey_Edwards{Edwards: &cryptopb.PublicKeyEdwards{
+			CurveOid: oid, PublicKey: pub,
+		}}}, nil
+	}
+	return nil, fmt.Errorf("unsupported key %T", pub)
+}
+
+func testConn(t *testing.T, key crypto.Signer) (*Conn, *fakeKeyman) {
+	fake := &fakeKeyman{key: key}
+	mux := http.NewServeMux()
+	mux.Handle(keymanpbconnect.NewKeymanHandler(fake))
+	srv := httptest.NewUnstartedServer(mux)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	conn, err := Connect(t.Context(), Config{URL: srv.URL, HTTPClient: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn, fake
+}
+
+func testSigner(t *testing.T, key crypto.Signer) (crypto.Signer, *fakeKeyman) {
+	conn, fake := testConn(t, key)
+	s, err := conn.Signer(t.Context(), keyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !key.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(s.Public()) {
+		t.Fatal("Public does not match the HSM key")
+	}
+	return s, fake
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func TestSigner(t *testing.T) {
+	msg := []byte("tree head")
+	sha256Digest := sha256.Sum256(msg)
+	sha512Digest := sha512.Sum512(msg)
+	mlKey := must(mldsa.GenerateKey(mldsa.MLDSA44()))
+	ecKey := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	edKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+
+	tests := []struct {
+		name     string
+		key      crypto.Signer
+		message  []byte
+		opts     crypto.SignerOpts
+		wantMech string
+		verify   func(sig []byte) bool
+	}{
+		{"ML-DSA", mlKey, msg, nil, "ML-DSA-44", func(sig []byte) bool {
+			return mldsa.Verify(mlKey.PublicKey(), msg, sig, nil) == nil
+		}},
+		{"ML-DSA context", mlKey, msg, &mldsa.Options{Context: "ctx"}, "ML-DSA-44", func(sig []byte) bool {
+			return mldsa.Verify(mlKey.PublicKey(), msg, sig, &mldsa.Options{Context: "ctx"}) == nil
+		}},
+		{"HashML-DSA", mlKey, sha512Digest[:], crypto.SHA512, "digest:ML-DSA-44-WITH-SHA512", nil},
+		{"ECDSA", ecKey, sha256Digest[:], crypto.SHA256, "digest:ECDSA_SHA256", func(sig []byte) bool {
+			return ecdsa.VerifyASN1(&ecKey.PublicKey, sha256Digest[:], sig)
+		}},
+		{"Ed25519", edKey, msg, crypto.Hash(0), "EdDSA_Ed25519", func(sig []byte) bool {
+			return ed25519.Verify(edKey.Public().(ed25519.PublicKey), msg, sig)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, fake := testSigner(t, tt.key)
+			sig, err := s.Sign(nil, tt.message, tt.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fake.lastMech != tt.wantMech {
+				t.Errorf("mechanism %q, want %q", fake.lastMech, tt.wantMech)
+			}
+			if tt.verify != nil && !tt.verify(sig) {
+				t.Error("signature does not verify")
+			}
+		})
+	}
+}
+
+func TestSignerRejects(t *testing.T) {
+	msg := []byte("tree head")
+	tests := []struct {
+		name    string
+		key     crypto.Signer
+		message []byte
+		opts    crypto.SignerOpts
+	}{
+		{"ML-DSA mu", must(mldsa.GenerateKey(mldsa.MLDSA44())), make([]byte, 64), crypto.MLDSAMu},
+		{"ECDSA message", must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader)), msg, crypto.Hash(0)},
+		{"ECDSA short digest", must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader)), msg, crypto.SHA256},
+		{"HashML-DSA SHA-256", must(mldsa.GenerateKey(mldsa.MLDSA44())), make([]byte, 32), crypto.SHA256},
+		{"Ed25519ph", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), make([]byte, 64), crypto.SHA512},
+		{"Ed25519ctx", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), msg, &ed25519.Options{Context: "ctx"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := testSigner(t, tt.key)
+			if _, err := s.Sign(nil, tt.message, tt.opts); err == nil {
+				t.Error("Sign succeeded")
+			}
+		})
+	}
+}
+
+func TestSignerUnknownKey(t *testing.T) {
+	conn, _ := testConn(t, ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+	if _, err := conn.Signer(t.Context(), KeyID{9}); err == nil {
+		t.Error("Signer succeeded for an unknown key")
+	}
+}
+
+func TestConnectUnreachable(t *testing.T) {
+	if _, err := Connect(t.Context(), Config{URL: "http://127.0.0.1:1"}); err == nil {
+		t.Error("Connect succeeded to a closed port")
+	}
+}
+
+func TestKeyIDString(t *testing.T) {
+	id := KeyID{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}
+	if got, want := id.String(), "12345678-9abc-def0-0123-456789abcdef"; got != want {
+		t.Errorf("String() = %q, want %q", got, want)
+	}
+}
