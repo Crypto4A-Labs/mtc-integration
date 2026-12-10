@@ -12,10 +12,13 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -119,7 +122,7 @@ func toProto(pub crypto.PublicKey) (*cryptopb.PublicKey, error) {
 	return nil, fmt.Errorf("unsupported key %T", pub)
 }
 
-func testConn(t *testing.T, fake *fakeKeyman) *Conn {
+func testConfig(t *testing.T, fake *fakeKeyman) Config {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle(keymanpbconnect.NewKeymanHandler(fake))
@@ -127,8 +130,12 @@ func testConn(t *testing.T, fake *fakeKeyman) *Conn {
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
+	return Config{URL: srv.URL, HTTPClient: srv.Client()}
+}
 
-	conn, err := Connect(t.Context(), Config{URL: srv.URL, HTTPClient: srv.Client()})
+func testConn(t *testing.T, fake *fakeKeyman) *Conn {
+	t.Helper()
+	conn, err := Connect(t.Context(), testConfig(t, fake))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,6 +262,56 @@ func TestSignerUnknownKey(t *testing.T) {
 	conn := testConn(t, &fakeKeyman{key: ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))})
 	if _, err := conn.Signer(t.Context(), KeyID{9}); err == nil {
 		t.Error("Signer succeeded for an unknown key")
+	}
+}
+
+type stalledSignClient struct {
+	keymanpbconnect.KeymanClient
+}
+
+func (stalledSignClient) Sign(ctx context.Context, _ *connect.Request[keymanpb.RequestSign]) (*connect.Response[keymanpb.ResponseSign], error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSignerDeadlines(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	for _, tt := range []struct {
+		name    string
+		timeout time.Duration
+		want    time.Duration
+	}{
+		{"default", 0, 30 * time.Second},
+		{"configured", time.Minute, time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			config := testConfig(t, &fakeKeyman{key: key})
+			config.HTTPClient.Timeout = tt.timeout
+			conn, err := Connect(t.Context(), config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.keyman = stalledSignClient{conn.keyman}
+			lookupCtx, cancel := context.WithCancel(t.Context())
+			signer, err := conn.Signer(lookupCtx, keyID)
+			cancel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				// The second call must get a full timeout after the first expires.
+				for range 2 {
+					start := time.Now()
+					_, err := signer.Sign(nil, []byte("tree head"), crypto.Hash(0))
+					if !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("Sign returned %v, want deadline exceeded", err)
+					}
+					if elapsed := time.Since(start); elapsed != tt.want {
+						t.Fatalf("Sign timed out after %v, want %v", elapsed, tt.want)
+					}
+				}
+			})
+		})
 	}
 }
 

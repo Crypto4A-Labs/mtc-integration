@@ -39,6 +39,8 @@ sig, err := signer.Sign(nil, message, crypto.Hash(0)) // pure ML-DSA or Ed25519
 
 `Config.HTTPClient` sets the HTTP client. gRPC needs HTTP/2, so an `http://` URL needs a transport that
 allows unencrypted HTTP/2.
+The context passed to `conn.Signer` covers key lookup. Each signing call gets a fresh
+deadline using the HTTP client's timeout, which defaults to 30 seconds for signing.
 
 ## CLI
 

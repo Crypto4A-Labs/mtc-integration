@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -27,13 +28,15 @@ type Config struct {
 	// "http" URL, the client's transport must allow unencrypted HTTP/2.
 	// Keyman returns error stack traces in response headers, so a header
 	// limit of at least 32 MiB is recommended. If nil, [http.DefaultClient]
-	// is used, which only negotiates HTTP/2 over TLS.
+	// is used, which only negotiates HTTP/2 over TLS. Each signing RPC uses
+	// the client's Timeout, or 30 seconds if the client has no timeout.
 	HTTPClient *http.Client
 }
 
 // Conn is a connection to a QxHSM. It is safe for concurrent use.
 type Conn struct {
-	keyman keymanpbconnect.KeymanClient
+	keyman      keymanpbconnect.KeymanClient
+	signTimeout time.Duration
 }
 
 // Connect connects to the QxHSM described by config, and checks that it
@@ -46,7 +49,14 @@ func Connect(ctx context.Context, config Config) (*Conn, error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	c := &Conn{keyman: keymanpbconnect.NewKeymanClient(httpClient, config.URL, connect.WithGRPC())}
+	signTimeout := httpClient.Timeout
+	if signTimeout <= 0 {
+		signTimeout = 30 * time.Second
+	}
+	c := &Conn{
+		keyman:      keymanpbconnect.NewKeymanClient(httpClient, config.URL, connect.WithGRPC()),
+		signTimeout: signTimeout,
+	}
 	if _, err := c.keyman.Recite(ctx, connect.NewRequest(&keymanpb.RequestRecite{})); err != nil {
 		return nil, fmt.Errorf("crypto4a: connecting to %s: %w", config.URL, err)
 	}
@@ -66,7 +76,7 @@ func (id KeyID) String() string {
 // ML-DSA, ECDSA and Ed25519 keys are supported. Public returns a
 // [*mldsa.PublicKey], [*ecdsa.PublicKey] or [ed25519.PublicKey] respectively.
 //
-// ctx applies to every use of the returned Signer.
+// ctx applies to the key lookup. Each subsequent Sign call starts its own timeout.
 func (c *Conn) Signer(ctx context.Context, key KeyID) (crypto.Signer, error) {
 	resp, err := c.keyman.GetKeyInfo(ctx, connect.NewRequest(&keymanpb.RequestKeyInfo{KeyUuid: key[:]}))
 	if err != nil {
@@ -80,5 +90,5 @@ func (c *Conn) Signer(ctx context.Context, key KeyID) (crypto.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: key %s: %w", key, err)
 	}
-	return &signer{ctx: ctx, keyman: c.keyman, key: key, pub: pub}, nil
+	return &signer{conn: c, key: key, pub: pub}, nil
 }
