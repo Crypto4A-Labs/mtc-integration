@@ -30,8 +30,9 @@ var keyID = KeyID{1, 2, 3}
 // signing mechanism it was asked for.
 type fakeKeyman struct {
 	keymanpbconnect.UnimplementedKeymanHandler
-	key      crypto.Signer
-	lastMech string
+	key          crypto.Signer
+	lastMech     string
+	signResponse *keymanpb.ResponseSign
 }
 
 func (f *fakeKeyman) Recite(context.Context, *connect.Request[keymanpb.RequestRecite]) (*connect.Response[keymanpb.ResponseRecite], error) {
@@ -62,6 +63,9 @@ func (f *fakeKeyman) SignDigest(_ context.Context, req *connect.Request[keymanpb
 }
 
 func (f *fakeKeyman) sign(req *keymanpb.RequestSign, digest bool) (*connect.Response[keymanpb.ResponseSign], error) {
+	if f.signResponse != nil {
+		return connect.NewResponse(f.signResponse), nil
+	}
 	mech := req.GetParameters().GetMechanism()
 	f.lastMech = mech.GetSimple().GetType() + mech.GetWithContext().GetType()
 	if digest {
@@ -115,8 +119,8 @@ func toProto(pub crypto.PublicKey) (*cryptopb.PublicKey, error) {
 	return nil, fmt.Errorf("unsupported key %T", pub)
 }
 
-func testConn(t *testing.T, key crypto.Signer) (*Conn, *fakeKeyman) {
-	fake := &fakeKeyman{key: key}
+func testConn(t *testing.T, fake *fakeKeyman) *Conn {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle(keymanpbconnect.NewKeymanHandler(fake))
 	srv := httptest.NewUnstartedServer(mux)
@@ -128,11 +132,12 @@ func testConn(t *testing.T, key crypto.Signer) (*Conn, *fakeKeyman) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return conn, fake
+	return conn
 }
 
 func testSigner(t *testing.T, key crypto.Signer) (crypto.Signer, *fakeKeyman) {
-	conn, fake := testConn(t, key)
+	fake := &fakeKeyman{key: key}
+	conn := testConn(t, fake)
 	s, err := conn.Signer(t.Context(), keyID)
 	if err != nil {
 		t.Fatal(err)
@@ -222,8 +227,32 @@ func TestSignerRejects(t *testing.T) {
 	}
 }
 
+func TestSignerRejectsEmptySignature(t *testing.T) {
+	key := must(mldsa.GenerateKey(mldsa.MLDSA44()))
+	for _, tt := range []struct {
+		name     string
+		response *keymanpb.ResponseSign
+		data     []byte
+		hash     crypto.Hash
+	}{
+		{"Sign omits signature", &keymanpb.ResponseSign{}, []byte("tree head"), 0},
+		{"SignDigest omits value", &keymanpb.ResponseSign{Signature: &cryptopb.Signature{}}, make([]byte, sha512.Size), crypto.SHA512},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := testConn(t, &fakeKeyman{key: key, signResponse: tt.response})
+			signer, err := conn.Signer(t.Context(), keyID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sig, err := signer.Sign(nil, tt.data, tt.hash); sig != nil || err == nil {
+				t.Errorf("Sign returned (%x, %v), want nil and an error", sig, err)
+			}
+		})
+	}
+}
+
 func TestSignerUnknownKey(t *testing.T) {
-	conn, _ := testConn(t, ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+	conn := testConn(t, &fakeKeyman{key: ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))})
 	if _, err := conn.Signer(t.Context(), KeyID{9}); err == nil {
 		t.Error("Signer succeeded for an unknown key")
 	}
