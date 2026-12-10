@@ -55,7 +55,11 @@ func (s *signer) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: signing with key %s: %w", s.key, err)
 	}
-	return resp.Msg.GetSignature().GetValue(), nil
+	sig := resp.Msg.GetSignature().GetValue()
+	if len(sig) == 0 {
+		return nil, fmt.Errorf("crypto4a: signing with key %s: Keyman returned an empty signature", s.key)
+	}
+	return sig, nil
 }
 
 // digestNames are the digest names used in Keyman signing mechanism labels.
