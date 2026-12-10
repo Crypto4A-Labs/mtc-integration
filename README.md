@@ -14,7 +14,7 @@ here is a stable API yet.
 └── go/                 Go module
     ├── cmd/mtc/        CLI for trying the library against a QxHSM
     ├── pkg/crypto4a/   crypto.Signer backed by a QxHSM key
-    └── pkg/pb/         Go code generated from api/ (make generate)
+    └── pkg/pb/         Go and Connect bindings generated from api/
 ```
 
 ## Go library
@@ -48,13 +48,15 @@ allows unencrypted HTTP/2.
 
 ## Building
 
-Needs Go 1.27 (for `crypto/mldsa`), and `protoc` to regenerate the bindings.
+Building and testing require Go 1.27.3 or later. To regenerate the bindings, Go
+downloads the pinned plugins and the [Buf compiler](https://buf.build/docs/generate/).
 
 ```sh
 cd go
-make generate   # regenerate pkg/pb from api/
-make test
-make            # build bin/mtc
+go generate ./...   # regenerate pkg/pb from api/
+go vet ./...
+go test ./...
+go build -o bin/mtc ./cmd/mtc
 ```
 
 Then, from the repository root, `. ./setenv.sh` in bash or zsh puts `go/bin` on your `PATH` and loads
@@ -64,7 +66,8 @@ tab completion for `mtc`. In zsh, `compinit` must have run first, as it does in 
 
 The `.proto` files are copied unchanged from the firmware, one directory per firmware version.
 `keyman_service.proto` (service `Keyman`) holds the key management and signing calls. The files have no
-`go_package` option, so the Makefile maps each one to a Go package.
+`go_package` option, so the generator in `go/pkg/pb` supplies the Go import paths.
+The generated headers show `protoc (unknown)` because Buf compiles the schemas itself.
 
 ## License
 
