@@ -17,14 +17,12 @@ import (
 
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/cryptopb"
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb"
-	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb/keymanpbconnect"
 )
 
 type signer struct {
-	ctx    context.Context
-	keyman keymanpbconnect.KeymanClient
-	key    KeyID
-	pub    crypto.PublicKey
+	conn *Conn
+	key  KeyID
+	pub  crypto.PublicKey
 }
 
 func (s *signer) Public() crypto.PublicKey { return s.pub }
@@ -44,14 +42,16 @@ func (s *signer) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]by
 		return nil, fmt.Errorf("crypto4a: key %s: %w", s.key, err)
 	}
 	req := connect.NewRequest(&keymanpb.RequestSign{Parameters: params, Data: message})
-	sign := s.keyman.Sign
+	sign := s.conn.keyman.Sign
 	if h := opts.HashFunc(); h != 0 {
 		if len(message) != h.Size() {
 			return nil, fmt.Errorf("crypto4a: key %s: digest is %d bytes, want %d for %v", s.key, len(message), h.Size(), h)
 		}
-		sign = s.keyman.SignDigest
+		sign = s.conn.keyman.SignDigest
 	}
-	resp, err := sign(s.ctx, req)
+	ctx, cancel := context.WithTimeout(context.Background(), s.conn.signTimeout)
+	defer cancel()
+	resp, err := sign(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: signing with key %s: %w", s.key, err)
 	}
