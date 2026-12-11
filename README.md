@@ -41,6 +41,9 @@ sig, err := signer.Sign(nil, message, crypto.Hash(0)) // pure ML-DSA or Ed25519
 allows unencrypted HTTP/2.
 The context passed to `conn.Signer` covers key lookup. Each signing call gets a fresh
 deadline using the HTTP client's timeout, which defaults to 30 seconds for signing.
+For pure ML-DSA and Ed25519, the signer uses Keyman's `sign_stream` RPC when the encoded
+request reaches the unary RPC's 2 MiB limit. The endpoint must support bidirectional
+gRPC streaming to sign messages of that size.
 
 ## CLI
 

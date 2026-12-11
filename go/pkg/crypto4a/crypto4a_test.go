@@ -131,7 +131,7 @@ func toProto(pub crypto.PublicKey) (*cryptopb.PublicKey, error) {
 	return nil, fmt.Errorf("unsupported key %T", pub)
 }
 
-func testConfig(t *testing.T, fake *fakeKeyman) Config {
+func testConfig(t *testing.T, fake keymanpbconnect.KeymanHandler) Config {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle(keymanpbconnect.NewKeymanHandler(fake))
@@ -142,7 +142,7 @@ func testConfig(t *testing.T, fake *fakeKeyman) Config {
 	return Config{URL: srv.URL, HTTPClient: srv.Client()}
 }
 
-func testConn(t *testing.T, fake *fakeKeyman) *Conn {
+func testConn(t *testing.T, fake keymanpbconnect.KeymanHandler) *Conn {
 	t.Helper()
 	conn, err := Connect(t.Context(), testConfig(t, fake))
 	if err != nil {
