@@ -42,6 +42,11 @@ allows unencrypted HTTP/2.
 The context passed to `conn.Signer` covers key lookup. Each signing call gets a fresh
 deadline using the HTTP client's timeout, which defaults to 30 seconds for signing.
 
+For pure ML-DSA, when the encoded request reaches Keyman's 2 MiB unary limit,
+the signer computes the 64-byte message representative (external μ) locally and
+sends it to `sign_digest` with the same ML-DSA mechanism. This lets
+`x509.CreateRevocationList` sign large CRLs with pure ML-DSA.
+
 ## CLI
 
 - `mtc roundtrip --url ... --generation-type ML-DSA-44`: generates a key pair, signs, verifies with the

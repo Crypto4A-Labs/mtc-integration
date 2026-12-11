@@ -87,9 +87,12 @@ func (f *fakeKeyman) sign(req *keymanpb.RequestSign, digest bool) (*connect.Resp
 	var err error
 	switch k := f.key.(type) {
 	case *mldsa.PrivateKey:
-		if digest {
+		switch {
+		case digest && mech.GetWithContext().GetType() == k.PublicKey().Parameters().String():
+			sig, err = k.Sign(nil, req.GetData(), crypto.MLDSAMu)
+		case digest:
 			sig = []byte("HashML-DSA") // not implemented by crypto/mldsa
-		} else {
+		default:
 			sig, err = k.Sign(nil, req.GetData(), &mldsa.Options{Context: string(mech.GetWithContext().GetContext())})
 		}
 	case *ecdsa.PrivateKey:
