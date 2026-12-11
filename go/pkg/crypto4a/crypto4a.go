@@ -78,17 +78,35 @@ func (id KeyID) String() string {
 //
 // ctx applies to the key lookup. Each subsequent Sign call starts its own timeout.
 func (c *Conn) Signer(ctx context.Context, key KeyID) (crypto.Signer, error) {
+	pub, err := c.lookupPublicKey(ctx, key, true)
+	if err != nil {
+		return nil, err
+	}
+	return &signer{conn: c, key: key, pub: pub}, nil
+}
+
+// PublicKey returns the public key for either the public or private key object
+// of an ML-DSA, ECDSA or Ed25519 key pair.
+func (c *Conn) PublicKey(ctx context.Context, key KeyID) (crypto.PublicKey, error) {
+	return c.lookupPublicKey(ctx, key, false)
+}
+
+func (c *Conn) lookupPublicKey(ctx context.Context, key KeyID, privateOnly bool) (crypto.PublicKey, error) {
 	resp, err := c.keyman.GetKeyInfo(ctx, connect.NewRequest(&keymanpb.RequestKeyInfo{KeyUuid: key[:]}))
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: getting key %s: %w", key, err)
 	}
 	info := resp.Msg.GetKeyInfo()
-	if info.GetKeyClass() != cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY {
-		return nil, fmt.Errorf("crypto4a: key %s is a %v, not a private key", key, info.GetKeyClass())
+	class := info.GetKeyClass()
+	if privateOnly && class != cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY {
+		return nil, fmt.Errorf("crypto4a: key %s is a %v, not a private key", key, class)
+	}
+	if class != cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY && class != cryptopb.KeyClass_KEY_CLASS_PUBLIC_KEY {
+		return nil, fmt.Errorf("crypto4a: key %s is a %v and has no public key", key, class)
 	}
 	pub, err := publicKey(info.GetPublicKey())
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: key %s: %w", key, err)
 	}
-	return &signer{conn: c, key: key, pub: pub}, nil
+	return pub, nil
 }

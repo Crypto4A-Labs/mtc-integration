@@ -27,10 +27,12 @@ import (
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb/keymanpbconnect"
 )
 
-var keyID = KeyID{1, 2, 3}
+var (
+	keyID       = KeyID{1, 2, 3}
+	publicKeyID = KeyID{4, 5, 6}
+)
 
-// fakeKeyman serves a single software key as keyID, and records the last
-// signing mechanism it was asked for.
+// fakeKeyman serves a software key pair and records the last signing mechanism.
 type fakeKeyman struct {
 	keymanpbconnect.UnimplementedKeymanHandler
 	key          crypto.Signer
@@ -43,7 +45,14 @@ func (f *fakeKeyman) Recite(context.Context, *connect.Request[keymanpb.RequestRe
 }
 
 func (f *fakeKeyman) GetKeyInfo(_ context.Context, req *connect.Request[keymanpb.RequestKeyInfo]) (*connect.Response[keymanpb.ResponseKeyInfo], error) {
-	if !bytes.Equal(req.Msg.GetKeyUuid(), keyID[:]) {
+	id := req.Msg.GetKeyUuid()
+	var class cryptopb.KeyClass
+	switch {
+	case bytes.Equal(id, keyID[:]):
+		class = cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY
+	case bytes.Equal(id, publicKeyID[:]):
+		class = cryptopb.KeyClass_KEY_CLASS_PUBLIC_KEY
+	default:
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
 	pub, err := toProto(f.key.Public())
@@ -51,8 +60,8 @@ func (f *fakeKeyman) GetKeyInfo(_ context.Context, req *connect.Request[keymanpb
 		return nil, err
 	}
 	return connect.NewResponse(&keymanpb.ResponseKeyInfo{KeyInfo: &cryptopb.KeyInfo{
-		KeyUuid:   keyID[:],
-		KeyClass:  cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY,
+		KeyUuid:   id,
+		KeyClass:  class,
 		PublicKey: pub,
 	}}), nil
 }
@@ -262,6 +271,23 @@ func TestSignerUnknownKey(t *testing.T) {
 	conn := testConn(t, &fakeKeyman{key: ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))})
 	if _, err := conn.Signer(t.Context(), KeyID{9}); err == nil {
 		t.Error("Signer succeeded for an unknown key")
+	}
+}
+
+func TestPublicKey(t *testing.T) {
+	key := must(mldsa.GenerateKey(mldsa.MLDSA44()))
+	conn := testConn(t, &fakeKeyman{key: key})
+	for _, id := range []KeyID{publicKeyID, keyID} {
+		pub, err := conn.PublicKey(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !key.PublicKey().Equal(pub) {
+			t.Errorf("PublicKey(%s) does not match the generated key", id)
+		}
+	}
+	if _, err := conn.Signer(t.Context(), publicKeyID); err == nil {
+		t.Error("Signer accepted a public key object")
 	}
 }
 
