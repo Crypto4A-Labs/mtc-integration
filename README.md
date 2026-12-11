@@ -14,7 +14,7 @@ here is a stable API yet.
 └── go/                 Go module
     ├── cmd/mtc/        CLI for trying the library against a QxHSM
     ├── pkg/crypto4a/   crypto.Signer backed by a QxHSM key
-    └── pkg/pb/         Go code generated from api/ (make generate)
+    └── pkg/pb/         Go and Connect bindings generated from api/
 ```
 
 ## Go library
@@ -37,8 +37,19 @@ if err != nil {
 sig, err := signer.Sign(nil, message, crypto.Hash(0)) // pure ML-DSA or Ed25519
 ```
 
-`Config.HTTPClient` sets the HTTP client. gRPC needs HTTP/2, so an `http://` URL needs a transport that
-allows unencrypted HTTP/2.
+`Connect` uses `Config.HTTPClient` and checks the endpoint with a `Recite` RPC.
+If the application already has a generated Keyman client, pass it to
+`crypto4a.NewConn(keyman, signTimeout)` to use the same client for management and signing.
+The [QxNode example](go/pkg/crypto4a/example_test.go) sends `X-API-KEY` and the optional
+`X-C4A-HOST-ID` as gRPC metadata over HTTPS. For an `http://` endpoint, gRPC needs a
+transport that allows unencrypted HTTP/2.
+
+The context passed to `conn.Signer` covers key lookup. Each signing call gets a fresh
+deadline. `Connect` takes the signing timeout from its HTTP client and `NewConn` accepts
+it directly. Both default to 30 seconds for a nonpositive timeout.
+For pure ML-DSA and Ed25519, the signer uses Keyman's `sign_stream` RPC when the encoded
+request reaches the unary RPC's 2 MiB limit. The endpoint must support bidirectional
+gRPC streaming to sign messages of that size.
 
 ## CLI
 
@@ -48,13 +59,15 @@ allows unencrypted HTTP/2.
 
 ## Building
 
-Needs Go 1.27 (for `crypto/mldsa`), and `protoc` to regenerate the bindings.
+Building and testing require Go 1.27.3 or later. To regenerate the bindings, Go
+downloads the pinned plugins and the [Buf compiler](https://buf.build/docs/generate/).
 
 ```sh
 cd go
-make generate   # regenerate pkg/pb from api/
-make test
-make            # build bin/mtc
+go generate ./...   # regenerate pkg/pb from api/
+go vet ./...
+go test ./...
+go build -o bin/mtc ./cmd/mtc
 ```
 
 Then, from the repository root, `. ./setenv.sh` in bash or zsh puts `go/bin` on your `PATH` and loads
@@ -64,7 +77,8 @@ tab completion for `mtc`. In zsh, `compinit` must have run first, as it does in 
 
 The `.proto` files are copied unchanged from the firmware, one directory per firmware version.
 `keyman_service.proto` (service `Keyman`) holds the key management and signing calls. The files have no
-`go_package` option, so the Makefile maps each one to a Go package.
+`go_package` option, so the generator in `go/pkg/pb` supplies the Go import paths.
+The generated headers show `protoc (unknown)` because Buf compiles the schemas itself.
 
 ## License
 

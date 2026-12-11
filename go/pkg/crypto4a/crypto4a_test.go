@@ -12,10 +12,14 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -24,14 +28,17 @@ import (
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb/keymanpbconnect"
 )
 
-var keyID = KeyID{1, 2, 3}
+var (
+	keyID       = KeyID{1, 2, 3}
+	publicKeyID = KeyID{4, 5, 6}
+)
 
-// fakeKeyman serves a single software key as keyID, and records the last
-// signing mechanism it was asked for.
+// fakeKeyman serves a software key pair and records the last signing mechanism.
 type fakeKeyman struct {
 	keymanpbconnect.UnimplementedKeymanHandler
-	key      crypto.Signer
-	lastMech string
+	key          crypto.Signer
+	lastMech     string
+	signResponse *keymanpb.ResponseSign
 }
 
 func (f *fakeKeyman) Recite(context.Context, *connect.Request[keymanpb.RequestRecite]) (*connect.Response[keymanpb.ResponseRecite], error) {
@@ -39,7 +46,14 @@ func (f *fakeKeyman) Recite(context.Context, *connect.Request[keymanpb.RequestRe
 }
 
 func (f *fakeKeyman) GetKeyInfo(_ context.Context, req *connect.Request[keymanpb.RequestKeyInfo]) (*connect.Response[keymanpb.ResponseKeyInfo], error) {
-	if !bytes.Equal(req.Msg.GetKeyUuid(), keyID[:]) {
+	id := req.Msg.GetKeyUuid()
+	var class cryptopb.KeyClass
+	switch {
+	case bytes.Equal(id, keyID[:]):
+		class = cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY
+	case bytes.Equal(id, publicKeyID[:]):
+		class = cryptopb.KeyClass_KEY_CLASS_PUBLIC_KEY
+	default:
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
 	pub, err := toProto(f.key.Public())
@@ -47,8 +61,8 @@ func (f *fakeKeyman) GetKeyInfo(_ context.Context, req *connect.Request[keymanpb
 		return nil, err
 	}
 	return connect.NewResponse(&keymanpb.ResponseKeyInfo{KeyInfo: &cryptopb.KeyInfo{
-		KeyUuid:   keyID[:],
-		KeyClass:  cryptopb.KeyClass_KEY_CLASS_PRIVATE_KEY,
+		KeyUuid:   id,
+		KeyClass:  class,
 		PublicKey: pub,
 	}}), nil
 }
@@ -62,6 +76,9 @@ func (f *fakeKeyman) SignDigest(_ context.Context, req *connect.Request[keymanpb
 }
 
 func (f *fakeKeyman) sign(req *keymanpb.RequestSign, digest bool) (*connect.Response[keymanpb.ResponseSign], error) {
+	if f.signResponse != nil {
+		return connect.NewResponse(f.signResponse), nil
+	}
 	mech := req.GetParameters().GetMechanism()
 	f.lastMech = mech.GetSimple().GetType() + mech.GetWithContext().GetType()
 	if digest {
@@ -115,24 +132,29 @@ func toProto(pub crypto.PublicKey) (*cryptopb.PublicKey, error) {
 	return nil, fmt.Errorf("unsupported key %T", pub)
 }
 
-func testConn(t *testing.T, key crypto.Signer) (*Conn, *fakeKeyman) {
-	fake := &fakeKeyman{key: key}
+func testConfig(t *testing.T, fake keymanpbconnect.KeymanHandler) Config {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle(keymanpbconnect.NewKeymanHandler(fake))
 	srv := httptest.NewUnstartedServer(mux)
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
+	return Config{URL: srv.URL, HTTPClient: srv.Client()}
+}
 
-	conn, err := Connect(t.Context(), Config{URL: srv.URL, HTTPClient: srv.Client()})
+func testConn(t *testing.T, fake keymanpbconnect.KeymanHandler) *Conn {
+	t.Helper()
+	conn, err := Connect(t.Context(), testConfig(t, fake))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return conn, fake
+	return conn
 }
 
 func testSigner(t *testing.T, key crypto.Signer) (crypto.Signer, *fakeKeyman) {
-	conn, fake := testConn(t, key)
+	fake := &fakeKeyman{key: key}
+	conn := testConn(t, fake)
 	s, err := conn.Signer(t.Context(), keyID)
 	if err != nil {
 		t.Fatal(err)
@@ -222,16 +244,129 @@ func TestSignerRejects(t *testing.T) {
 	}
 }
 
+func TestSignerRejectsEmptySignature(t *testing.T) {
+	key := must(mldsa.GenerateKey(mldsa.MLDSA44()))
+	for _, tt := range []struct {
+		name     string
+		response *keymanpb.ResponseSign
+		data     []byte
+		hash     crypto.Hash
+	}{
+		{"Sign omits signature", &keymanpb.ResponseSign{}, []byte("tree head"), 0},
+		{"SignDigest omits value", &keymanpb.ResponseSign{Signature: &cryptopb.Signature{}}, make([]byte, sha512.Size), crypto.SHA512},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := testConn(t, &fakeKeyman{key: key, signResponse: tt.response})
+			signer, err := conn.Signer(t.Context(), keyID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sig, err := signer.Sign(nil, tt.data, tt.hash); sig != nil || err == nil {
+				t.Errorf("Sign returned (%x, %v), want nil and an error", sig, err)
+			}
+		})
+	}
+}
+
 func TestSignerUnknownKey(t *testing.T) {
-	conn, _ := testConn(t, ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+	conn := testConn(t, &fakeKeyman{key: ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))})
 	if _, err := conn.Signer(t.Context(), KeyID{9}); err == nil {
 		t.Error("Signer succeeded for an unknown key")
+	}
+}
+
+func TestPublicKey(t *testing.T) {
+	key := must(mldsa.GenerateKey(mldsa.MLDSA44()))
+	conn := testConn(t, &fakeKeyman{key: key})
+	for _, id := range []KeyID{publicKeyID, keyID} {
+		pub, err := conn.PublicKey(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !key.PublicKey().Equal(pub) {
+			t.Errorf("PublicKey(%s) does not match the generated key", id)
+		}
+	}
+	if _, err := conn.Signer(t.Context(), publicKeyID); err == nil {
+		t.Error("Signer accepted a public key object")
+	}
+}
+
+type stalledSignClient struct {
+	keymanpbconnect.KeymanClient
+}
+
+func (stalledSignClient) Sign(ctx context.Context, _ *connect.Request[keymanpb.RequestSign]) (*connect.Response[keymanpb.ResponseSign], error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSignerDeadlines(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	for _, tt := range []struct {
+		name    string
+		timeout time.Duration
+		want    time.Duration
+	}{
+		{"default", 0, 30 * time.Second},
+		{"configured", time.Minute, time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			config := testConfig(t, &fakeKeyman{key: key})
+			config.HTTPClient.Timeout = tt.timeout
+			conn, err := Connect(t.Context(), config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.keyman = stalledSignClient{conn.keyman}
+			lookupCtx, cancel := context.WithCancel(t.Context())
+			signer, err := conn.Signer(lookupCtx, keyID)
+			cancel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				// The second call must get a full timeout after the first expires.
+				for range 2 {
+					start := time.Now()
+					_, err := signer.Sign(nil, []byte("tree head"), crypto.Hash(0))
+					if !errors.Is(err, context.DeadlineExceeded) {
+						t.Fatalf("Sign returned %v, want deadline exceeded", err)
+					}
+					if elapsed := time.Since(start); elapsed != tt.want {
+						t.Fatalf("Sign timed out after %v, want %v", elapsed, tt.want)
+					}
+				}
+			})
+		})
 	}
 }
 
 func TestConnectUnreachable(t *testing.T) {
 	if _, err := Connect(t.Context(), Config{URL: "http://127.0.0.1:1"}); err == nil {
 		t.Error("Connect succeeded to a closed port")
+	}
+}
+
+func TestNewConnUsesExistingClient(t *testing.T) {
+	key := must(mldsa.GenerateKey(mldsa.MLDSA44()))
+	cfg := testConfig(t, &fakeKeyman{key: key})
+	var calls []string
+	record := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			calls = append(calls, req.Spec().Procedure)
+			return next(ctx, req)
+		}
+	})
+	client := keymanpbconnect.NewKeymanClient(cfg.HTTPClient, cfg.URL, connect.WithGRPC(), connect.WithInterceptors(record))
+	conn := NewConn(client, 0)
+	signer := must(conn.Signer(t.Context(), keyID))
+	if _, err := signer.Sign(nil, []byte("test message"), crypto.Hash(0)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{keymanpbconnect.KeymanGetKeyInfoProcedure, keymanpbconnect.KeymanSignProcedure}
+	if !slices.Equal(calls, want) {
+		t.Errorf("Keyman RPCs = %v, want %v", calls, want)
 	}
 }
 

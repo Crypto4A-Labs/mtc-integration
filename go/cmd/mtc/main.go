@@ -95,10 +95,7 @@ func runRoundtrip(ctx context.Context, url, genType string, msg []byte) error {
 	privID := crypto4a.KeyID(privIDs[0])
 	log.Printf("generated %s key pair: private %s, public %x", genType, privID, pubID)
 
-	conn, err := crypto4a.Connect(ctx, crypto4a.Config{URL: url, HTTPClient: hc})
-	if err != nil {
-		return err
-	}
+	conn := crypto4a.NewConn(keyman, hc.Timeout)
 	signer, err := conn.Signer(ctx, privID)
 	if err != nil {
 		return err

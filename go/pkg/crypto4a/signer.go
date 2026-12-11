@@ -12,19 +12,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/cryptopb"
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb"
-	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb/keymanpbconnect"
 )
 
 type signer struct {
-	ctx    context.Context
-	keyman keymanpbconnect.KeymanClient
-	key    KeyID
-	pub    crypto.PublicKey
+	conn *Conn
+	key  KeyID
+	pub  crypto.PublicKey
 }
 
 func (s *signer) Public() crypto.PublicKey { return s.pub }
@@ -32,8 +32,8 @@ func (s *signer) Public() crypto.PublicKey { return s.pub }
 // Sign signs in the QxHSM. rand is ignored: the QxHSM provides the randomness.
 //
 // For ML-DSA, a zero opts.HashFunc signs message as pure ML-DSA, with the
-// context string of a [*mldsa.Options]; SHA-256, SHA-384 or SHA-512 sign a
-// digest as HashML-DSA. ECDSA signs a SHA-256, SHA-384 or SHA-512 digest and
+// context string of a [*mldsa.Options]. SHA-512 signs a digest as HashML-DSA.
+// ECDSA signs a SHA-256, SHA-384 or SHA-512 digest and
 // returns an ASN.1 signature. Ed25519 signs message as pure Ed25519.
 func (s *signer) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if opts == nil {
@@ -43,19 +43,72 @@ func (s *signer) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: key %s: %w", s.key, err)
 	}
-	req := connect.NewRequest(&keymanpb.RequestSign{Parameters: params, Data: message})
-	sign := s.keyman.Sign
-	if h := opts.HashFunc(); h != 0 {
-		if len(message) != h.Size() {
-			return nil, fmt.Errorf("crypto4a: key %s: digest is %d bytes, want %d for %v", s.key, len(message), h.Size(), h)
-		}
-		sign = s.keyman.SignDigest
+	h := opts.HashFunc()
+	if h != 0 && len(message) != h.Size() {
+		return nil, fmt.Errorf("crypto4a: key %s: digest is %d bytes, want %d for %v", s.key, len(message), h.Size(), h)
 	}
-	resp, err := sign(s.ctx, req)
+	ctx, cancel := context.WithTimeout(context.Background(), s.conn.signTimeout)
+	defer cancel()
+	sig, err := s.conn.sign(ctx, &keymanpb.RequestSign{Parameters: params, Data: message}, h != 0)
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: signing with key %s: %w", s.key, err)
 	}
+	if len(sig) == 0 {
+		return nil, fmt.Errorf("crypto4a: signing with key %s: Keyman returned an empty signature", s.key)
+	}
+	return sig, nil
+}
+
+// Keyman's unary Sign accepts protobuf messages smaller than 2 MiB.
+const unarySignLimit = 2 << 20
+
+func (c *Conn) sign(ctx context.Context, req *keymanpb.RequestSign, digest bool) ([]byte, error) {
+	sign := c.keyman.Sign
+	if digest {
+		sign = c.keyman.SignDigest
+	} else if proto.Size(req) >= unarySignLimit {
+		return c.signStream(ctx, req)
+	}
+	resp, err := sign(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
 	return resp.Msg.GetSignature().GetValue(), nil
+}
+
+func (c *Conn) signStream(ctx context.Context, req *keymanpb.RequestSign) ([]byte, error) {
+	stream := c.keyman.SignStream(ctx)
+	defer stream.CloseResponse()
+	sendErr := stream.Send(&keymanpb.RequestSignStream{
+		Value: &keymanpb.RequestSignStream_Parameters{Parameters: req.Parameters},
+	})
+	for chunk := range slices.Chunk(req.Data, 1<<20) {
+		if sendErr != nil {
+			break
+		}
+		sendErr = stream.Send(&keymanpb.RequestSignStream{Value: &keymanpb.RequestSignStream_Data{Data: chunk}})
+	}
+	if err := stream.CloseRequest(); sendErr == nil {
+		sendErr = err
+	}
+	// If the server rejected the request, Send may return EOF. Receive
+	// delivers the gRPC status, including errors sent after a signature.
+	if sendErr != nil && !errors.Is(sendErr, io.EOF) {
+		return nil, sendErr
+	}
+	var signature []byte
+	for {
+		resp, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			return signature, sendErr
+		}
+		if err != nil {
+			return nil, err
+		}
+		if sig := resp.GetSignature(); sig != nil {
+			signature = sig.GetValue()
+		}
+	}
 }
 
 // digestNames are the digest names used in Keyman signing mechanism labels.
