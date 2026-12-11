@@ -37,10 +37,16 @@ if err != nil {
 sig, err := signer.Sign(nil, message, crypto.Hash(0)) // pure ML-DSA or Ed25519
 ```
 
-`Config.HTTPClient` sets the HTTP client. gRPC needs HTTP/2, so an `http://` URL needs a transport that
-allows unencrypted HTTP/2.
+`Connect` uses `Config.HTTPClient` and checks the endpoint with a `Recite` RPC.
+If the application already has a generated Keyman client, pass it to
+`crypto4a.NewConn(keyman, signTimeout)` to use the same client for management and signing.
+The [QxNode example](go/pkg/crypto4a/example_test.go) sends `X-API-KEY` and the optional
+`X-C4A-HOST-ID` as gRPC metadata over HTTPS. For an `http://` endpoint, gRPC needs a
+transport that allows unencrypted HTTP/2.
+
 The context passed to `conn.Signer` covers key lookup. Each signing call gets a fresh
-deadline using the HTTP client's timeout, which defaults to 30 seconds for signing.
+deadline. `Connect` takes the signing timeout from its HTTP client and `NewConn` accepts
+it directly. Both default to 30 seconds for a nonpositive timeout.
 For pure ML-DSA and Ed25519, the signer uses Keyman's `sign_stream` RPC when the encoded
 request reaches the unary RPC's 2 MiB limit. The endpoint must support bidirectional
 gRPC streaming to sign messages of that size.

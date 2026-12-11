@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -344,6 +345,28 @@ func TestSignerDeadlines(t *testing.T) {
 func TestConnectUnreachable(t *testing.T) {
 	if _, err := Connect(t.Context(), Config{URL: "http://127.0.0.1:1"}); err == nil {
 		t.Error("Connect succeeded to a closed port")
+	}
+}
+
+func TestNewConnUsesExistingClient(t *testing.T) {
+	key := must(mldsa.GenerateKey(mldsa.MLDSA44()))
+	cfg := testConfig(t, &fakeKeyman{key: key})
+	var calls []string
+	record := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			calls = append(calls, req.Spec().Procedure)
+			return next(ctx, req)
+		}
+	})
+	client := keymanpbconnect.NewKeymanClient(cfg.HTTPClient, cfg.URL, connect.WithGRPC(), connect.WithInterceptors(record))
+	conn := NewConn(client, 0)
+	signer := must(conn.Signer(t.Context(), keyID))
+	if _, err := signer.Sign(nil, []byte("test message"), crypto.Hash(0)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{keymanpbconnect.KeymanGetKeyInfoProcedure, keymanpbconnect.KeymanSignProcedure}
+	if !slices.Equal(calls, want) {
+		t.Errorf("Keyman RPCs = %v, want %v", calls, want)
 	}
 }
 
