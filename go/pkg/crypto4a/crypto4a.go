@@ -39,6 +39,16 @@ type Conn struct {
 	signTimeout time.Duration
 }
 
+// NewConn wraps an existing Keyman client. The first RPC is made when the
+// caller looks up a key. Each signing RPC gets its own signTimeout, which
+// defaults to 30 seconds if zero or negative.
+func NewConn(client keymanpbconnect.KeymanClient, signTimeout time.Duration) *Conn {
+	if signTimeout <= 0 {
+		signTimeout = 30 * time.Second
+	}
+	return &Conn{keyman: client, signTimeout: signTimeout}
+}
+
 // Connect connects to the QxHSM described by config, and checks that it
 // responds.
 func Connect(ctx context.Context, config Config) (*Conn, error) {
@@ -49,18 +59,11 @@ func Connect(ctx context.Context, config Config) (*Conn, error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	signTimeout := httpClient.Timeout
-	if signTimeout <= 0 {
-		signTimeout = 30 * time.Second
-	}
-	c := &Conn{
-		keyman:      keymanpbconnect.NewKeymanClient(httpClient, config.URL, connect.WithGRPC()),
-		signTimeout: signTimeout,
-	}
-	if _, err := c.keyman.Recite(ctx, connect.NewRequest(&keymanpb.RequestRecite{})); err != nil {
+	client := keymanpbconnect.NewKeymanClient(httpClient, config.URL, connect.WithGRPC())
+	if _, err := client.Recite(ctx, connect.NewRequest(&keymanpb.RequestRecite{})); err != nil {
 		return nil, fmt.Errorf("crypto4a: connecting to %s: %w", config.URL, err)
 	}
-	return c, nil
+	return NewConn(client, httpClient.Timeout), nil
 }
 
 // KeyID is the UUID of a key object in the QxHSM.
