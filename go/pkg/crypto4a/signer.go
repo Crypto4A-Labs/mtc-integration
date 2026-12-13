@@ -8,23 +8,23 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/mldsa"
+	"crypto/sha3"
 	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/cryptopb"
 	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb"
-	"github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb/keymanpbconnect"
 )
 
 type signer struct {
-	ctx    context.Context
-	keyman keymanpbconnect.KeymanClient
-	key    KeyID
-	pub    crypto.PublicKey
+	conn *Conn
+	key  KeyID
+	pub  crypto.PublicKey
 }
 
 func (s *signer) Public() crypto.PublicKey { return s.pub }
@@ -32,8 +32,8 @@ func (s *signer) Public() crypto.PublicKey { return s.pub }
 // Sign signs in the QxHSM. rand is ignored: the QxHSM provides the randomness.
 //
 // For ML-DSA, a zero opts.HashFunc signs message as pure ML-DSA, with the
-// context string of a [*mldsa.Options]; SHA-256, SHA-384 or SHA-512 sign a
-// digest as HashML-DSA. ECDSA signs a SHA-256, SHA-384 or SHA-512 digest and
+// context string of a [*mldsa.Options]. SHA-512 signs a digest as HashML-DSA.
+// ECDSA signs a SHA-256, SHA-384 or SHA-512 digest and
 // returns an ASN.1 signature. Ed25519 signs message as pure Ed25519.
 func (s *signer) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if opts == nil {
@@ -44,18 +44,44 @@ func (s *signer) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]by
 		return nil, fmt.Errorf("crypto4a: key %s: %w", s.key, err)
 	}
 	req := connect.NewRequest(&keymanpb.RequestSign{Parameters: params, Data: message})
-	sign := s.keyman.Sign
+	sign := s.conn.keyman.Sign
 	if h := opts.HashFunc(); h != 0 {
 		if len(message) != h.Size() {
 			return nil, fmt.Errorf("crypto4a: key %s: digest is %d bytes, want %d for %v", s.key, len(message), h.Size(), h)
 		}
-		sign = s.keyman.SignDigest
+		sign = s.conn.keyman.SignDigest
+	} else if pub, ok := s.pub.(*mldsa.PublicKey); ok && proto.Size(req.Msg) >= unarySignLimit {
+		req.Msg.Data = externalMu(pub, params.Mechanism.GetWithContext().GetContext(), message)
+		sign = s.conn.keyman.SignDigest
 	}
-	resp, err := sign(s.ctx, req)
+	ctx, cancel := context.WithTimeout(context.Background(), s.conn.signTimeout)
+	defer cancel()
+	resp, err := sign(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("crypto4a: signing with key %s: %w", s.key, err)
 	}
-	return resp.Msg.GetSignature().GetValue(), nil
+	sig := resp.Msg.GetSignature().GetValue()
+	if len(sig) == 0 {
+		return nil, fmt.Errorf("crypto4a: signing with key %s: Keyman returned an empty signature", s.key)
+	}
+	return sig, nil
+}
+
+// Keyman's unary Sign accepts protobuf messages smaller than 2 MiB.
+const unarySignLimit = 2 << 20
+
+// externalMu computes the pure ML-DSA message representative from RFC 9881,
+// Appendix D. Keyman accepts it via SignDigest with the pure signing mechanism.
+func externalMu(pub *mldsa.PublicKey, ctx, message []byte) []byte {
+	tr := sha3.SumSHAKE256(pub.Bytes(), 64)
+	h := sha3.NewSHAKE256()
+	h.Write(tr)
+	h.Write([]byte{0, byte(len(ctx))})
+	h.Write(ctx)
+	h.Write(message)
+	mu := make([]byte, 64)
+	h.Read(mu)
+	return mu
 }
 
 // digestNames are the digest names used in Keyman signing mechanism labels.
@@ -78,6 +104,9 @@ func (s *signer) parameters(opts crypto.SignerOpts) (*keymanpb.SignOperationPara
 			var context string
 			if o, ok := opts.(*mldsa.Options); ok && o != nil {
 				context = o.Context
+			}
+			if len(context) > 255 {
+				return nil, errors.New("ML-DSA context exceeds 255 bytes")
 			}
 			p.Mechanism = &cryptopb.SigningMechanism{Type: &cryptopb.SigningMechanism_WithContext{
 				WithContext: &cryptopb.SigningMechanismWithContext{Type: name, Context: []byte(context)},

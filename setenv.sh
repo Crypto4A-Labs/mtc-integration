@@ -1,4 +1,4 @@
-# Source this file from bash or zsh (". ./setenv.sh") after running make in go/.
+# Source this file from bash or zsh (". ./setenv.sh") after building go/bin/mtc.
 # It adds go/bin to PATH and loads shell completion for mtc.
 
 if [ -n "$ZSH_VERSION" ]; then
@@ -15,7 +15,7 @@ fi
 _mtc_bin="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/go/bin"
 
 if [ ! -x "$_mtc_bin/mtc" ]; then
-	echo "setenv.sh: $_mtc_bin/mtc not found, run make in go/ first" >&2
+	echo "setenv.sh: $_mtc_bin/mtc not found, run 'go build -o bin/mtc ./cmd/mtc' in go/ first" >&2
 	unset _mtc_shell _mtc_bin
 	return 1
 fi

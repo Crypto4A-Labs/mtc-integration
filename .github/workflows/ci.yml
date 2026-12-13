@@ -1,0 +1,71 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: go
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: go build -o bin/mtc ./cmd/mtc
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - run: go mod tidy -diff
+      - name: Check Go formatting
+        run: |
+          gofmt -w .
+          git diff --exit-code -- .
+      - name: Check generated bindings
+        run: |
+          find pkg/pb -type f \( -name '*.pb.go' -o -name '*.connect.go' \) -delete
+          go generate ./...
+          git add -- pkg/pb
+          git diff --cached --exit-code -- pkg/pb
+
+  analyze:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: staticcheck
+            tool: honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          - check: govulncheck
+            tool: golang.org/x/vuln/cmd/govulncheck@v1.11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: go/go.sum
+
+      - run: go run ${{ matrix.tool }} ./...

@@ -1,0 +1,16 @@
+version: v2
+inputs:
+  - proto_file: ../../../api/v5.0.1/proto/keyman_service.proto
+plugins:
+  - local: [go, tool, protoc-gen-go]
+    out: .
+    include_imports: true
+    # The firmware protos omit go_package. Both plugins need the same import paths.
+    opt: &go_options
+      - module=github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb
+      - Mcrypto.proto=github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/cryptopb
+      - Mprotocol.proto=github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/protocolpb
+      - Mkeyman_service.proto=github.com/Crypto4A-Labs/mtc-integration/go/pkg/pb/keymanpb
+  - local: [go, tool, protoc-gen-connect-go]
+    out: .
+    opt: *go_options
